@@ -8,10 +8,14 @@ import HomeScreen from '../Screens/HomeScreen';
 import OrdersScreen from '../Screens/OrdersScreen';
 import SettingsScreen from '../Screens/SettingsScreen';
 import ReportsScreen from '../Screens/ReportsScreen';
+import AdminDashboardScreen from '../Screens/AdminDashboardScreen';
 import { C } from '../theme/colors';
 import { useLayout } from '../theme/useLayout';
 
 const Tab = createBottomTabNavigator();
+
+// role comes from /mobileapi/login: "admin" | "seller" (missing = seller)
+export const isAdminProfile = (profile?: any) => profile?.role === 'admin';
 
 // "Şükür A." -> "ŞA"
 const initials = (name?: string) =>
@@ -47,16 +51,36 @@ const CustomHeader = () => {
                     <Text style={{ fontSize: 16, fontWeight: '700', color: C.ink }} numberOfLines={1}>
                         {name || '—'}
                     </Text>
-                    <Text style={{ fontSize: 14, color: C.muted }} numberOfLines={1}>
-                        {profile?.warehouse?.name ?? ''}
-                    </Text>
+                    {isAdminProfile(profile) ? (
+                        <View className="flex-row items-center">
+                            <Icon name="shield-checkmark-outline" size={14} color={C.brand} />
+                            <Text style={{ marginLeft: 4, fontSize: 13, fontWeight: '700', color: C.brand }}>Administrator</Text>
+                        </View>
+                    ) : (
+                        <Text style={{ fontSize: 14, color: C.muted }} numberOfLines={1}>
+                            {profile?.warehouse?.name ?? ''}
+                        </Text>
+                    )}
                 </View>
+                )}
+                {/* phone: small ADMIN badge instead of the name */}
+                {isPhone && isAdminProfile(profile) && (
+                    <View style={{ marginRight: 8, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: C.navy }}>
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: '#fff' }}>ADMIN</Text>
+                    </View>
                 )}
                 <View
                     className="items-center justify-center"
-                    style={{ width: avatar, height: avatar, borderRadius: avatar / 2, backgroundColor: C.mist }}
+                    style={{
+                        width: avatar,
+                        height: avatar,
+                        borderRadius: avatar / 2,
+                        backgroundColor: isAdminProfile(profile) ? C.navy : C.mist,
+                    }}
                 >
-                    <Text style={{ fontSize: isPhone ? 14 : 16, fontWeight: '700', color: C.brand }}>{initials(name)}</Text>
+                    <Text style={{ fontSize: isPhone ? 14 : 16, fontWeight: '700', color: isAdminProfile(profile) ? '#fff' : C.brand }}>
+                        {initials(name)}
+                    </Text>
                 </View>
             </View>
         </View>
@@ -82,9 +106,13 @@ const TabIcon = ({ name, focused, small }: { name: any; focused: boolean; small?
 export default function BottomTabs() {
     const insets = useSafeAreaInsets();
     const { isPhone } = useLayout();
+    const admin = useSelector((s: any) => isAdminProfile(s.auth?.profile));
+    const labelSize = isPhone ? (admin ? 11 : 12) : admin ? 14 : 15; // 5 tabs for admin
 
     return (
         <Tab.Navigator
+            key={admin ? 'admin' : 'seller'} // rebuild tabs when the role changes
+            initialRouteName={admin ? 'Panel' : 'Algylar'}
             screenOptions={{
                 headerShown: true,
                 header: () => <CustomHeader />,
@@ -100,12 +128,23 @@ export default function BottomTabs() {
                 tabBarActiveTintColor: C.brand,
                 tabBarInactiveTintColor: C.muted,
                 tabBarLabelStyle: {
-                    fontSize: isPhone ? 12 : 15,
+                    fontSize: labelSize,
                     fontWeight: '600',
                     marginTop: isPhone ? 2 : 4,
                 },
             }}
         >
+            {/* Administrator only: dashboard as the first tab */}
+            {admin && (
+                <Tab.Screen
+                    name="Panel"
+                    component={AdminDashboardScreen}
+                    options={{
+                        tabBarIcon: ({ focused }) => <TabIcon name="grid-outline" focused={focused} small={isPhone} />,
+                    }}
+                />
+            )}
+
             <Tab.Screen
                 name="Algylar"
                 component={HomeScreen}
