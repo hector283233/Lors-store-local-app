@@ -1,5 +1,5 @@
 import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react';
-import { Text, View, ActivityIndicator, ScrollView, TouchableOpacity } from 'react-native';
+import { Text, View, ActivityIndicator, ScrollView, TouchableOpacity, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useDispatch, useSelector } from 'react-redux';
 import { fetchPartners } from '../store/partnerSlice';
@@ -12,6 +12,7 @@ import {
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { C, shadow } from '../theme/colors';
 import { useLayout } from '../theme/useLayout';
+import { buildDebtSmsText, queueDebtSms } from '../api/sms';
 
 // 1253 -> "1 253,00"
 const fmt = (n: number) =>
@@ -111,6 +112,30 @@ export default function HomeScreen() {
 
     const currencies = Object.keys(balancesByCurrency || {});
     const { isPhone, pad, radius } = useLayout();
+    const [smsSending, setSmsSending] = useState(false);
+
+    // Debt reminder SMS -> 1C register СписокСМСНаОтправку (phone is taken from the client in 1C)
+    const sendDebtSms = () => {
+        if (!selectedItem || smsSending) return;
+        const text = buildDebtSmsText(balancesByCurrency, fmt);
+        Alert.alert('SMS ugratmak', `${partnerName}\n\n${text}`, [
+            { text: 'Ýok', style: 'cancel' },
+            {
+                text: 'Ugrat',
+                onPress: async () => {
+                    setSmsSending(true);
+                    try {
+                        const res = await queueDebtSms(selectedItem, text);
+                        Alert.alert('SMS', `SMS sanawa goşuldy\n${res.Мобильный ?? ''}`);
+                    } catch (e) {
+                        Alert.alert('Ýalňyşlyk', String(e?.message || e));
+                    } finally {
+                        setSmsSending(false);
+                    }
+                },
+            },
+        ]);
+    };
 
     return (
         <AutocompleteDropdownContextProvider>
@@ -189,11 +214,46 @@ export default function HomeScreen() {
                     {selectedItem && !infoLoading && !error && (
                         <>
                             {partnerName ? (
-                                <View style={{ marginTop: isPhone ? 16 : 22, marginLeft: isPhone ? 2 : 4 }}>
-                                    <Text style={{ fontSize: isPhone ? 13 : 15, fontWeight: '500', color: C.muted, letterSpacing: 0.4 }}>
-                                        MÜŞDERI
-                                    </Text>
-                                    <Text style={{ fontSize: isPhone ? 22 : 30, fontWeight: '700', color: C.navy }}>{partnerName}</Text>
+                                <View
+                                    className="flex-row items-center"
+                                    style={{ marginTop: isPhone ? 16 : 22, marginLeft: isPhone ? 2 : 4, gap: 12 }}
+                                >
+                                    <View style={{ flex: 1, minWidth: 0 }}>
+                                        <Text style={{ fontSize: isPhone ? 13 : 15, fontWeight: '500', color: C.muted, letterSpacing: 0.4 }}>
+                                            MÜŞDERI
+                                        </Text>
+                                        <Text style={{ fontSize: isPhone ? 22 : 30, fontWeight: '700', color: C.navy }}>{partnerName}</Text>
+                                    </View>
+
+                                    {/* SMS with the debt -> 1C СписокСМСНаОтправку */}
+                                    {currencies.length > 0 && (
+                                        <TouchableOpacity
+                                            onPress={sendDebtSms}
+                                            disabled={smsSending}
+                                            accessibilityLabel="Bergi barada SMS ugrat"
+                                            className="flex-row items-center justify-center"
+                                            style={{
+                                                height: isPhone ? 44 : 48,
+                                                paddingHorizontal: isPhone ? 12 : 18,
+                                                borderRadius: 14,
+                                                borderWidth: 1.5,
+                                                borderColor: C.mistBorder,
+                                                backgroundColor: C.mist,
+                                                opacity: smsSending ? 0.6 : 1,
+                                            }}
+                                        >
+                                            {smsSending ? (
+                                                <ActivityIndicator color={C.brand} />
+                                            ) : (
+                                                <>
+                                                    <Ionicons name="chatbubble-ellipses-outline" size={22} color={C.brand} />
+                                                    <Text style={{ marginLeft: 8, fontSize: isPhone ? 15 : 16, fontWeight: '700', color: C.brand }}>
+                                                        {isPhone ? 'SMS' : 'SMS ugrat'}
+                                                    </Text>
+                                                </>
+                                            )}
+                                        </TouchableOpacity>
+                                    )}
                                 </View>
                             ) : null}
 

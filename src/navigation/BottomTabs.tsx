@@ -7,6 +7,7 @@ import Icon from '@react-native-vector-icons/ionicons';
 import HomeScreen from '../Screens/HomeScreen';
 import OrdersScreen from '../Screens/OrdersScreen';
 import SettingsScreen from '../Screens/SettingsScreen';
+import ReportsScreen from '../Screens/ReportsScreen';
 import { C } from '../theme/colors';
 import { useLayout } from '../theme/useLayout';
 
@@ -118,6 +119,14 @@ export default function BottomTabs() {
                 component={OrdersScreen}
                 options={{
                     tabBarIcon: ({ focused }) => <TabIcon name="cart-outline" focused={focused} small={isPhone} />,
+                }}
+            />
+
+            <Tab.Screen
+                name="Hasabatlar"
+                component={ReportsScreen}
+                options={{
+                    tabBarIcon: ({ focused }) => <TabIcon name="bar-chart-outline" focused={focused} small={isPhone} />,
                 }}
             />
 

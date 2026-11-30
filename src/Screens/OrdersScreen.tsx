@@ -30,9 +30,25 @@ import {
 } from '../api/devicePhotos';
 import { C, shadow } from '../theme/colors';
 import { useLayout } from '../theme/useLayout';
+import { scanQr, ensureCameraPermission } from '../api/qrScanner';
+import {fetchStock, MAIN_WAREHOUSE, fmtQty} from '../api/stock';
 
 // ---------- helpers ----------
-const fmt = (n) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+// 4700 -> "4 700", 4700.5 -> "4 700,50"
+const fmt = (n) => {
+    const v = Math.round((Number(n) || 0) * 100) / 100;
+    const [int, dec] = Math.abs(v).toFixed(2).split('.');
+    const s = int.replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + (dec === '00' ? '' : `,${dec}`);
+    return v < 0 ? `-${s}` : s;
+};
+
+// keep what the seller types in a money field: digits + one separator, max 2 decimals
+const cleanMoney = (t) => {
+    let s = String(t).replace(/\s/g, '').replace(/[^0-9.,]/g, '');
+    const i = s.search(/[.,]/);
+    if (i >= 0) s = s.slice(0, i + 1) + s.slice(i + 1).replace(/[.,]/g, '').slice(0, 2);
+    return s;
+};
 
 // "4 700,5" / "4700.5" -> 4700.5
 const toNumber = (text) => {
@@ -57,12 +73,13 @@ const newLine = () => ({
     name: '',
     qty: 1,
     price: 0,
+    priceText: '', // what is shown in the price field (keeps "12," while typing)
     warehouse: false, // "Ammar" - unchecked by default
     store: false, // "Magazin"
 });
 
 // Reusable checkbox (44 px touch target)
-function Checkbox({ checked, onPress, label }) {
+function Checkbox({ checked, onPress, label, busy }) {
     return (
         <Pressable
             onPress={onPress}
@@ -81,7 +98,11 @@ function Checkbox({ checked, onPress, label }) {
                 justifyContent: 'center',
             }}
         >
-            {checked && <Ionicons name="checkmark" size={26} color="#fff" />}
+            {busy ? (
+                <ActivityIndicator color={checked ? '#fff' : C.brand} />
+            ) : (
+                checked && <Ionicons name="checkmark" size={26} color="#fff" />
+            )}
         </Pressable>
     );
 }
@@ -136,7 +157,7 @@ const H2 = ({ children }) => {
 };
 
 // Phone: checkbox with its label inside one big button (Ammar / Magazin)
-function CheckChip({ checked, onPress, label }) {
+function CheckChip({ checked, onPress, label, busy }) {
     return (
         <Pressable
             onPress={onPress}
@@ -166,7 +187,11 @@ function CheckChip({ checked, onPress, label }) {
                     justifyContent: 'center',
                 }}
             >
-                {checked && <Ionicons name="checkmark" size={20} color="#fff" />}
+                {busy ? (
+                    <ActivityIndicator size="small" color={checked ? '#fff' : C.brand} />
+                ) : (
+                    checked && <Ionicons name="checkmark" size={20} color="#fff" />
+                )}
             </View>
             <Text style={{ marginLeft: 10, fontSize: 15, fontWeight: '500', color: C.ink }}>{label}</Text>
         </Pressable>
@@ -222,46 +247,93 @@ function PhotoSlot({ photo, onPress, onRemove }) {
     );
 }
 
-// Product search field. When the screen layout changes (e.g. rotating the tablet) the
-// row is rebuilt and the dropdown would forget its text, so on every new mount it
-// puts the already selected product back in (the data itself lives in `lines`).
+// Product search field with a QR button in front of it.
+// - QR button: opens the camera scanner; the text from the QR code goes into the search.
+// - When the screen layout changes (e.g. rotating the tablet) the row is rebuilt and the
+//   dropdown would forget its text, so on every new mount it puts the already selected
+//   product back in (the data itself lives in `lines`).
 function ProductPicker({ value, dataSet, loading, onChangeText, onSelectItem, onClear }) {
     const restored = useRef(false);
+    const ctrl = useRef(null);
+    const [scanning, setScanning] = useState(false);
+
+    const onScan = async () => {
+        if (scanning) return;
+        setScanning(true);
+        try {
+            const text = (await scanQr())?.trim();
+            if (!text) return; // cancelled
+            ctrl.current?.setInputText?.(text);
+            onChangeText?.(text); // same search as typing
+            ctrl.current?.open?.();
+        } catch (e) {
+            Alert.alert('QR', String(e?.message || e));
+        } finally {
+            setScanning(false);
+        }
+    };
+
     return (
-        <AutocompleteDropdown
-            controller={(c) => {
-                if (!c || restored.current) return;
-                restored.current = true;
-                if (value?.id) {
-                    if (c.setItem) c.setItem(value);
-                    else c.setInputText?.(value.title);
-                }
-            }}
-            clearOnFocus={false}
-            closeOnBlur
-            closeOnSubmit
-            showChevron={false}
-            dataSet={dataSet}
-            onChangeText={onChangeText}
-            onSelectItem={onSelectItem}
-            onClear={onClear}
-            debounce={400}
-            loading={loading}
-            suggestionsListMaxHeight={240}
-            textInputProps={{
-                placeholder: 'Haryt gözle...',
-                placeholderTextColor: C.placeholder,
-                style: { paddingHorizontal: 12, fontSize: 16, color: C.ink, height: 46 },
-            }}
-            inputContainerStyle={{
-                backgroundColor: C.white,
-                borderRadius: 12,
-                borderWidth: 1.5,
-                borderColor: C.border,
-            }}
-            suggestionsListContainerStyle={{ borderRadius: 12, backgroundColor: C.white, ...shadow(6) }}
-            renderItem={(item) => <Text style={{ padding: 14, fontSize: 16, color: C.text2 }}>{item.title}</Text>}
-        />
+        <View className="flex-row items-center" style={{ gap: 8 }}>
+            <TouchableOpacity
+                onPress={onScan}
+                disabled={scanning}
+                accessibilityLabel="QR kody skanirle"
+                className="items-center justify-center"
+                style={{
+                    width: 46,
+                    height: 46,
+                    borderRadius: 12,
+                    backgroundColor: C.mist,
+                    borderWidth: 1.5,
+                    borderColor: C.mistBorder,
+                }}
+            >
+                {scanning ? (
+                    <ActivityIndicator color={C.brand} />
+                ) : (
+                    <Ionicons name="qr-code-outline" size={24} color={C.brand} />
+                )}
+            </TouchableOpacity>
+            <View style={{ flex: 1, minWidth: 0 }}>
+                <AutocompleteDropdown
+                    controller={(c) => {
+                        if (!c) return;
+                        ctrl.current = c;
+                        if (restored.current) return;
+                        restored.current = true;
+                        if (value?.id) {
+                            if (c.setItem) c.setItem(value);
+                            else c.setInputText?.(value.title);
+                        }
+                    }}
+                    clearOnFocus={false}
+                    closeOnBlur
+                    closeOnSubmit
+                    showChevron={false}
+                    dataSet={dataSet}
+                    onChangeText={onChangeText}
+                    onSelectItem={onSelectItem}
+                    onClear={onClear}
+                    debounce={400}
+                    loading={loading}
+                    suggestionsListMaxHeight={240}
+                    textInputProps={{
+                        placeholder: 'Haryt gözle...',
+                        placeholderTextColor: C.placeholder,
+                        style: { paddingHorizontal: 12, fontSize: 16, color: C.ink, height: 46 },
+                    }}
+                    inputContainerStyle={{
+                        backgroundColor: C.white,
+                        borderRadius: 12,
+                        borderWidth: 1.5,
+                        borderColor: C.border,
+                    }}
+                    suggestionsListContainerStyle={{ borderRadius: 12, backgroundColor: C.white, ...shadow(6) }}
+                    renderItem={(item) => <Text style={{ padding: 14, fontSize: 16, color: C.text2 }}>{item.title}</Text>}
+                />
+            </View>
+        </View>
     );
 }
 
@@ -319,6 +391,10 @@ export default function OrdersScreen() {
     // open the camera for slot `index` (also used to retake)
     const takePhoto = useCallback(async (index) => {
         try {
+            // the scanner adds the CAMERA permission to the app, so it must be granted first
+            if (!(await ensureCameraPermission())) {
+                return Alert.alert('Kamera', 'Kamera ygtyýarnamasy ýok');
+            }
             const res = await launchCamera({
                 mediaType: 'photo',
                 cameraType: 'back',
@@ -355,8 +431,64 @@ export default function OrdersScreen() {
         setPhotos((prev) => prev.map((p, i) => (i === index ? null : p)));
 
     // Ammar and Magazin can both be off, but never both on: checking one clears the other
-    const toggleWarehouse = (l) =>
-        updateLine(l.key, l.warehouse ? { warehouse: false } : { warehouse: true, store: false });
+    // ----- "Ammar" = ship from MAIN_WAREHOUSE: checked only if there is enough free stock -----
+    const stockCache = useRef(new Map()); // product code -> { free, inStock, reserved, at }
+    const [checkingKey, setCheckingKey] = useState(null);
+
+    const getMainStock = async (code) => {
+        const cached = stockCache.current.get(code);
+        if (cached && Date.now() - cached.at < 30000) return cached; // 30 s cache
+        const res = await fetchStock(code, MAIN_WAREHOUSE);
+        const row = res.warehouses[0] || { inStock: 0, reserved: 0, free: 0 };
+        const v = { ...row, at: Date.now() };
+        stockCache.current.set(code, v);
+        return v;
+    };
+
+    // quantity of this product on all "Ammar" rows, with this row counted as `qty`
+    const ammarNeed = (code, key, qty) =>
+        lines.filter((x) => x.productId === code && x.warehouse && x.key !== key).reduce((s, x) => s + x.qty, 0) + qty;
+
+    const notEnoughAlert = (name, stock, need) =>
+        Alert.alert(
+            'Ammarda ýeterlik ýok',
+            `${name}\n\n${MAIN_WAREHOUSE}: ${fmtQty(stock.free)} sany bar` +
+                (stock.reserved ? ` (ýene ${fmtQty(stock.reserved)} rezerwde)` : '') +
+                `\nGerek: ${fmtQty(need)} sany`
+        );
+
+    const toggleWarehouse = async (l) => {
+        if (l.warehouse) return updateLine(l.key, { warehouse: false });
+        if (!l.productId) return Alert.alert('Ammar', 'Ilki harydy saýlaň');
+        updateLine(l.key, { warehouse: true, store: false });
+        setCheckingKey(l.key);
+        try {
+            const need = ammarNeed(l.productId, l.key, l.qty);
+            const stock = await getMainStock(l.productId);
+            if (need > stock.free) {
+                updateLine(l.key, { warehouse: false });
+                notEnoughAlert(l.name, stock, need);
+            }
+        } catch (e) {
+            updateLine(l.key, { warehouse: false });
+            Alert.alert('Ammar', `Galyndyny barlap bolmady\n${e?.message || e}`);
+        } finally {
+            setCheckingKey(null);
+        }
+    };
+
+    // "+" on an "Ammar" row must not go over the stock
+    const incQty = async (l) => {
+        if (!l.warehouse || !l.productId) return updateLine(l.key, { qty: l.qty + 1 });
+        try {
+            const need = ammarNeed(l.productId, l.key, l.qty + 1);
+            const stock = await getMainStock(l.productId);
+            if (need > stock.free) return notEnoughAlert(l.name, stock, need);
+            updateLine(l.key, { qty: l.qty + 1 });
+        } catch (e) {
+            Alert.alert('Ammar', `Galyndyny barlap bolmady\n${e?.message || e}`);
+        }
+    };
     const toggleStore = (l) => updateLine(l.key, l.store ? { store: false } : { store: true, warehouse: false });
 
     const updateLine = (key, patch) =>
@@ -391,6 +523,7 @@ export default function OrdersScreen() {
         setWarehouseComment('');
         setClientComment('');
         setPhotos(Array(PHOTO_SLOTS).fill(null));
+        stockCache.current.clear();
     };
 
     // returns an error text or null
@@ -514,15 +647,17 @@ export default function OrdersScreen() {
             onSelectItem={(item) => {
                 if (item) {
                     updateLine(l.key, {
+                        ...(item.id !== l.productId ? { warehouse: false } : null), // new product: check stock again
                         productId: item.id,
                         name: item.title,
                         price: item.price ?? 0,
+                        priceText: item.price ? String(item.price) : '',
                     });
                 } else {
-                    updateLine(l.key, { productId: null, name: '', price: 0 });
+                    updateLine(l.key, { productId: null, name: '', price: 0, priceText: '', warehouse: false });
                 }
             }}
-            onClear={() => updateLine(l.key, { productId: null, name: '', price: 0 })}
+            onClear={() => updateLine(l.key, { productId: null, name: '', price: 0, priceText: '', warehouse: false })}
         />
     );
     const qtyStepper = (l, width) => (
@@ -543,7 +678,7 @@ export default function OrdersScreen() {
             </Text>
             <TouchableOpacity
                 accessibilityLabel="Köpelt"
-                onPress={() => updateLine(l.key, { qty: l.qty + 1 })}
+                onPress={() => incQty(l)}
                 className="items-center justify-center"
                 style={{ width: 44, height: 48, backgroundColor: C.zebra }}
             >
@@ -553,9 +688,12 @@ export default function OrdersScreen() {
     );
     const priceInput = (l, width) => (
         <TextInput
-            value={l.price ? String(l.price) : ''}
-            onChangeText={(t) => updateLine(l.key, { price: toNumber(t) })}
-            keyboardType="numeric"
+            value={l.priceText ?? (l.price ? String(l.price) : '')}
+            onChangeText={(t) => {
+                const text = cleanMoney(t);
+                updateLine(l.key, { priceText: text, price: toNumber(text) });
+            }}
+            keyboardType="decimal-pad"
             placeholder="0"
             placeholderTextColor={C.placeholder}
             selectTextOnFocus
@@ -746,6 +884,7 @@ export default function OrdersScreen() {
                                         <CheckChip
                                             label="Ammar"
                                             checked={l.warehouse}
+                                            busy={checkingKey === l.key}
                                             onPress={() => toggleWarehouse(l)}
                                         />
                                         <CheckChip
@@ -782,7 +921,7 @@ export default function OrdersScreen() {
                                         {qtyStepper(l, COL.qty)}
                                         <View style={{ flex: 1 }}>{priceInput(l, '100%')}</View>
                                         <View style={{ width: COL.amm, alignItems: 'center' }}>
-                                            <Checkbox label="Ammardan" checked={l.warehouse} onPress={() => toggleWarehouse(l)} />
+                                            <Checkbox label="Ammardan" checked={l.warehouse} busy={checkingKey === l.key} onPress={() => toggleWarehouse(l)} />
                                         </View>
                                         <View style={{ width: COL.mag, alignItems: 'center' }}>
                                             <Checkbox label="Magazinden" checked={l.store} onPress={() => toggleStore(l)} />
@@ -810,6 +949,7 @@ export default function OrdersScreen() {
                                         <Checkbox
                                             label="Ammardan"
                                             checked={l.warehouse}
+                                            busy={checkingKey === l.key}
                                             onPress={() => toggleWarehouse(l)}
                                         />
                                     </View>
@@ -939,8 +1079,8 @@ export default function OrdersScreen() {
                                 <View style={inputBox}>
                                     <TextInput
                                         value={cashPaid}
-                                        onChangeText={setCashPaid}
-                                        keyboardType="numeric"
+                                        onChangeText={(t) => setCashPaid(cleanMoney(t))}
+                                        keyboardType="decimal-pad"
                                         placeholder="0"
                                         placeholderTextColor={C.placeholder}
                                         style={{ flex: 1, fontSize: 17, color: C.ink, padding: 0 }}
