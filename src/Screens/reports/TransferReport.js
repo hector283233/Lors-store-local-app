@@ -28,6 +28,7 @@ export default function TransferReport({ onBack }) {
     const [warehouses, setWarehouses] = useState([]);
     const [whLoading, setWhLoading] = useState(true);
     const [whError, setWhError] = useState(null);
+    const [rowsWidth, setRowsWidth] = useState(0); // real width of the products table, measured on screen
     const [from, setFrom] = useState(null); // { id, name }
     const [to, setTo] = useState(null);
     // rows: { code, name, qty, free (number|null), loadingFree, freeError }
@@ -225,7 +226,9 @@ export default function TransferReport({ onBack }) {
 
     const totalQty = rows.reduce((s, r) => s + (r.qty || 0), 0);
     const stack = isPhone; // warehouses one under the other on phone
-    const twoLine = twoLineRows; // small tablet / phone: product name on its own line
+    // One line per product needs about 640 dp (name + stock + stepper + delete).
+    // Narrower (phone, tablet in portrait): product name on its own line, controls under it.
+    const twoLine = isPhone || (rowsWidth || 0) < 640;
 
     return (
         <AutocompleteDropdownContextProvider>
@@ -284,7 +287,11 @@ export default function TransferReport({ onBack }) {
                     </View>
 
                     {/* Rows */}
-                    <View className="overflow-hidden" style={{ marginTop: 16, backgroundColor: C.white, borderWidth: 1, borderColor: C.line, borderRadius: radius }}>
+                    <View
+                        onLayout={(e) => setRowsWidth(Math.round(e.nativeEvent.layout.width))}
+                        className="overflow-hidden"
+                        style={{ marginTop: 16, backgroundColor: C.white, borderWidth: 1, borderColor: C.line, borderRadius: radius }}
+                    >
                         {!twoLine && rows.length > 0 && (
                             <View className="flex-row items-center" style={{ paddingHorizontal: 18, paddingVertical: 10, backgroundColor: C.head, gap: 12 }}>
                                 <Text style={{ flex: 1, fontSize: 13, fontWeight: '700', color: C.text2 }}>HARYT</Text>

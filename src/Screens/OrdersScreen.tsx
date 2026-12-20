@@ -479,16 +479,39 @@ export default function OrdersScreen() {
 
     // "+" on an "Ammar" row must not go over the stock
     const incQty = async (l) => {
-        if (!l.warehouse || !l.productId) return updateLine(l.key, { qty: l.qty + 1 });
+        if (!l.warehouse || !l.productId) return updateLine(l.key, { qty: l.qty + 1, qtyText: undefined });
         try {
             const need = ammarNeed(l.productId, l.key, l.qty + 1);
             const stock = await getMainStock(l.productId);
             if (need > stock.free) return notEnoughAlert(l.name, stock, need);
-            updateLine(l.key, { qty: l.qty + 1 });
+            updateLine(l.key, { qty: l.qty + 1, qtyText: undefined });
         } catch (e) {
             Alert.alert('Ammar', `Galyndyny barlap bolmady\n${e?.message || e}`);
         }
     };
+    // quantity typed with the keyboard: digits only while typing
+    const typeQty = (l, t) => {
+        const text = String(t).replace(/\D/g, '').slice(0, 6);
+        updateLine(l.key, { qtyText: text, qty: text ? parseInt(text, 10) : 0 });
+    };
+
+    // when the field loses focus: at least 1, and an "Ammar" row must not go over the stock
+    const finishQty = async (l) => {
+        const qty = Math.max(1, l.qty || 0);
+        updateLine(l.key, { qty, qtyText: undefined });
+        if (!l.warehouse || !l.productId) return;
+        try {
+            const stock = await getMainStock(l.productId);
+            const others = ammarNeed(l.productId, l.key, 0);
+            if (others + qty > stock.free) {
+                notEnoughAlert(l.name, stock, others + qty);
+                updateLine(l.key, { qty: Math.max(1, Math.floor(stock.free - others)) });
+            }
+        } catch (e) {
+            Alert.alert('Ammar', `Galyndyny barlap bolmady\n${e?.message || e}`);
+        }
+    };
+
     const toggleStore = (l) => updateLine(l.key, l.store ? { store: false } : { store: true, warehouse: false });
 
     const updateLine = (key, patch) =>
@@ -667,15 +690,22 @@ export default function OrdersScreen() {
         >
             <TouchableOpacity
                 accessibilityLabel="Azalt"
-                onPress={() => updateLine(l.key, { qty: Math.max(1, l.qty - 1) })}
+                onPress={() => updateLine(l.key, { qty: Math.max(1, l.qty - 1), qtyText: undefined })}
                 className="items-center justify-center"
                 style={{ width: 44, height: 48, backgroundColor: C.zebra }}
             >
                 <Ionicons name="remove" size={22} color={C.text2} />
             </TouchableOpacity>
-            <Text style={{ flex: 1, textAlign: 'center', fontSize: 18, fontWeight: '700', color: C.ink }}>
-                {l.qty}
-            </Text>
+            <TextInput
+                value={l.qtyText !== undefined ? l.qtyText : String(l.qty)}
+                onChangeText={(t) => typeQty(l, t)}
+                onEndEditing={() => finishQty(l)}
+                keyboardType="number-pad"
+                selectTextOnFocus
+                maxLength={6}
+                accessibilityLabel="Sany"
+                style={{ flex: 1, minWidth: 0, height: 48, padding: 0, textAlign: 'center', fontSize: 18, fontWeight: '700', color: C.ink }}
+            />
             <TouchableOpacity
                 accessibilityLabel="Köpelt"
                 onPress={() => incQty(l)}
